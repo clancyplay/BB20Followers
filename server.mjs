@@ -117,6 +117,35 @@ async function handleVibes(req, res) {
   json(res, 405, { error: "Method not allowed" });
 }
 
+/** Last successful season HTML — survive upstream connect timeouts. */
+const koyroPageCache = new Map();
+const KOYRO_CACHE_TTL_MS = 30 * 60 * 1000;
+
+async function fetchKoyroWithRetry(target, accept, attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const upstream = await fetch(target, {
+        headers: {
+          Accept: accept || "*/*",
+          "User-Agent":
+            "BB20Followers/1.0 (+https://github.com/clancyplay/BB20Followers)",
+          "Accept-Language": "en-IN,en;q=0.9",
+        },
+        redirect: "follow",
+        // Upstream can be slow / flaky from some hosts
+        signal: AbortSignal.timeout(45_000),
+      });
+      return upstream;
+    } catch (err) {
+      lastErr = err;
+      const wait = 400 * (i + 1);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+  throw lastErr;
+}
+
 async function proxyKoyro(req, res, path) {
   const ip = clientIp(req);
   if (!allowProxy(ip)) {
@@ -130,31 +159,54 @@ async function proxyKoyro(req, res, path) {
   }
 
   const target = `${KOYRO_ORIGIN}${path}`;
-  try {
-    const upstream = await fetch(target, {
-      headers: {
-        Accept: req.headers.accept || "*/*",
-        "User-Agent":
-          "BB20Followers/1.0 (+https://github.com/clancyplay/BB20Followers)",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(25_000),
-    });
+  const isSeasonPage = path.startsWith("/shows/bigg-boss/season-20");
+  const isAvatar = path.includes("/avatar");
 
+  try {
+    const upstream = await fetchKoyroWithRetry(
+      target,
+      req.headers.accept || "*/*"
+    );
+    const buf = Buffer.from(await upstream.arrayBuffer());
     const headers = {
-      "Cache-Control": path.includes("/avatar")
+      "Cache-Control": isAvatar
         ? "public, max-age=3600"
-        : "public, max-age=120",
+        : "public, max-age=60",
+      "X-Koyro-Cache": "MISS",
     };
     const ct = upstream.headers.get("content-type");
     if (ct) headers["Content-Type"] = ct;
 
+    if (isSeasonPage && upstream.ok && buf.length > 1000) {
+      koyroPageCache.set(path.split("?")[0], {
+        buf,
+        ct: headers["Content-Type"] || "text/html; charset=utf-8",
+        at: Date.now(),
+      });
+    }
+
     res.writeHead(upstream.status, headers);
-    res.end(Buffer.from(await upstream.arrayBuffer()));
+    res.end(buf);
   } catch (err) {
     console.error("KOYRO proxy error", err);
+    const cacheKey = path.split("?")[0];
+    const cached = isSeasonPage ? koyroPageCache.get(cacheKey) : null;
+    if (cached && Date.now() - cached.at < KOYRO_CACHE_TTL_MS) {
+      res.writeHead(200, {
+        "Content-Type": cached.ct,
+        "Cache-Control": "public, max-age=30",
+        "X-Koyro-Cache": "HIT",
+      });
+      res.end(cached.buf);
+      return;
+    }
     res.writeHead(502, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ error: "Upstream unavailable" }));
+    res.end(
+      JSON.stringify({
+        error:
+          "KOYRO timed out. Showing last saved board if available — try again in a minute.",
+      })
+    );
   }
 }
 

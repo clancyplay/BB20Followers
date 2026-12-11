@@ -1,4 +1,5 @@
 import { CONTESTANTS, type Contestant } from "./data";
+import { applyHouseStatus } from "./houseStatus";
 
 type Growth = {
   absolute?: number;
@@ -28,7 +29,6 @@ function findEscapedArray(html: string, key: string): string {
   let end = -1;
   for (let i = from; i < html.length; i++) {
     const ch = html[i];
-    // Payload uses \" for quotes; bare [ ] still mark array depth
     if (ch === "[") depth++;
     else if (ch === "]") {
       depth--;
@@ -54,7 +54,6 @@ function unescapeNextPayload(raw: string): string {
 function extractInitialAnalytics(html: string): KoyroRow[] {
   const escaped = findEscapedArray(html, "initialAnalytics");
   let jsonText = unescapeNextPayload(escaped);
-  // Drop unresolved RSC refs like "$22:props:..."
   jsonText = jsonText.replace(/"\$[^"]*"/g, "null");
 
   const parsed = JSON.parse(jsonText) as KoyroRow[];
@@ -74,27 +73,45 @@ function mergeWithBaselines(rows: KoyroRow[]): Contestant[] {
     const handleRaw = row.contestant?.instagramHandle?.toLowerCase();
     if (!handleRaw || row.currentInstagram == null) continue;
     const base = byHandle.get(handleRaw);
-    if (!base) continue;
+    const followers = Math.round(row.currentInstagram);
 
-    merged.push({
-      ...base,
-      name: row.contestant?.name ?? base.name,
-      handle: `@${handleRaw}`,
-      followers: Math.round(row.currentInstagram),
-      pct24: Number(row.igGrowth24h?.percentage ?? base.pct24),
-      pct7: Number(row.igGrowth7d?.percentage ?? base.pct7),
-      pct30: Number(row.igGrowth30d?.percentage ?? base.pct30),
-      avatarId: row.contestant?.id ?? base.avatarId,
-    });
+    const next: Contestant = base
+      ? {
+          ...base,
+          name: row.contestant?.name ?? base.name,
+          handle: `@${handleRaw}`,
+          followers,
+          pct24: Number(row.igGrowth24h?.percentage ?? base.pct24),
+          pct7: Number(row.igGrowth7d?.percentage ?? base.pct7),
+          pct30: Number(row.igGrowth30d?.percentage ?? base.pct30),
+          avatarId: row.contestant?.id ?? base.avatarId,
+        }
+      : {
+          name: row.contestant?.name ?? handleRaw,
+          handle: `@${handleRaw}`,
+          followers,
+          pct24: Number(row.igGrowth24h?.percentage ?? 0),
+          pct7: Number(row.igGrowth7d?.percentage ?? 0),
+          pct30: Number(row.igGrowth30d?.percentage ?? 0),
+          entry: followers,
+          avatarId: row.contestant?.id ?? "",
+          status: "active",
+          note: "New on KOYRO",
+        };
+
+    merged.push(applyHouseStatus(next));
   }
 
-  if (merged.length < 10) {
+  if (merged.length < 8) {
     throw new Error(`Only matched ${merged.length} contestants`);
   }
 
+  // Keep known housemates missing from this KOYRO snapshot (still show with last baseline counts)
   const seen = new Set(merged.map((m) => m.handle.toLowerCase()));
   for (const c of CONTESTANTS) {
-    if (!seen.has(c.handle.toLowerCase())) merged.push(c);
+    if (!seen.has(c.handle.toLowerCase())) {
+      merged.push(applyHouseStatus({ ...c }));
+    }
   }
   return merged;
 }
@@ -102,7 +119,31 @@ function mergeWithBaselines(rows: KoyroRow[]): Contestant[] {
 export type RefreshResult = {
   contestants: Contestant[];
   updatedAt: string;
+  fromCache?: boolean;
 };
+
+function formatUpdatedAt(raw: string | undefined): string {
+  if (!raw) {
+    return new Date().toLocaleString("en-IN", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Kolkata",
+    });
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Asia/Kolkata",
+  });
+}
 
 export async function refreshFromKoyro(
   signal?: AbortSignal
@@ -111,12 +152,26 @@ export async function refreshFromKoyro(
     signal,
     headers: { Accept: "text/html" },
   });
-  if (!res.ok) throw new Error(`KOYRO HTTP ${res.status}`);
+  if (!res.ok) {
+    let detail = `KOYRO HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as { error?: string };
+      if (body?.error) detail = body.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(detail);
+  }
   const html = await res.text();
+  if (html.trimStart().startsWith("{")) {
+    const body = JSON.parse(html) as { error?: string };
+    throw new Error(body.error || "KOYRO unavailable");
+  }
   const rows = extractInitialAnalytics(html);
   const contestants = mergeWithBaselines(rows);
-  const updatedAt =
-    rows.find((r) => r.lastUpdated)?.lastUpdated ??
-    new Date().toISOString().slice(0, 10);
-  return { contestants, updatedAt };
+  const updatedAt = formatUpdatedAt(
+    rows.find((r) => r.lastUpdated)?.lastUpdated
+  );
+  const fromCache = res.headers.get("x-koyro-cache") === "HIT";
+  return { contestants, updatedAt, fromCache };
 }

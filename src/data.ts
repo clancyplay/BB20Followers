@@ -94,7 +94,8 @@ export const CONTESTANTS: Contestant[] = [
     pct30: 1.56,
     entry: 2_200_000,
     avatarId: "478eded1-5842-47dd-822c-1c65e96a4a58",
-    status: "active",
+    status: "eliminated",
+    exitNote: "Week 13 · Evicted",
   },
   {
     name: "Qazi Touqeer",
@@ -139,7 +140,8 @@ export const CONTESTANTS: Contestant[] = [
     pct30: 22.69,
     entry: 1_000_000,
     avatarId: "fb7e0234-c523-4b0d-b2a3-9b73a2e872a3",
-    status: "active",
+    status: "eliminated",
+    exitNote: "Week 13 · Evicted",
   },
   {
     name: "Love Gill",
@@ -150,7 +152,8 @@ export const CONTESTANTS: Contestant[] = [
     pct30: 24.22,
     entry: 613_000,
     avatarId: "a85ca3b3-602d-4d2b-818c-d1b12c82b382",
-    status: "active",
+    status: "eliminated",
+    exitNote: "Week 12 · Evicted",
   },
   {
     name: "Isha Rikhi",
@@ -221,8 +224,9 @@ export const CONTESTANTS: Contestant[] = [
     pct30: 288.58,
     entry: 24_000,
     avatarId: "d5fdecfb-d304-4e27-b0be-f3dc5a4d39fe",
-    status: "active",
-    note: "Wildcard W6",
+    status: "eliminated",
+    exitNote: "Week 11 · Walked out",
+    note: "Wildcard W5",
   },
 ];
 

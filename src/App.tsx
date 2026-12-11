@@ -21,6 +21,8 @@ import {
   sinceEntryPct,
   type Contestant,
 } from "./data";
+import { loadBoardCache, saveBoardCache } from "./boardCache";
+import { applyHouseStatus } from "./houseStatus";
 import { refreshFromKoyro } from "./koyro";
 import { SOCIAL, HOTSTAR, instagramProfileUrl } from "./links";
 import BroadcastBar from "./BroadcastBar";
@@ -112,17 +114,42 @@ function formatMetric(row: Row, key: Exclude<SortKey, "name">): string {
   return fmt(row[key]);
 }
 
+function initialBoard(): {
+  contestants: Contestant[] | null;
+  updatedAt: string;
+  fromCache: boolean;
+} {
+  const cached = loadBoardCache();
+  if (cached) {
+    return {
+      contestants: cached.contestants.map((c) => applyHouseStatus(c)),
+      updatedAt: cached.updatedAt,
+      fromCache: true,
+    };
+  }
+  return { contestants: null, updatedAt: "—", fromCache: false };
+}
+
 export default function App() {
-  const [contestants, setContestants] = useState(CONTESTANTS);
+  const boot = useMemo(() => initialBoard(), []);
+  const [contestants, setContestants] = useState<Contestant[] | null>(
+    boot.contestants
+  );
   const [sortKey, setSortKey] = useState<SortKey>("week");
   const [asc, setAsc] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [refreshing, setRefreshing] = useState(false);
-  const [updatedAt, setUpdatedAt] = useState("13 Nov 2026");
-  const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(!boot.fromCache);
+  const [updatedAt, setUpdatedAt] = useState(boot.updatedAt);
+  const [refreshMsg, setRefreshMsg] = useState<string | null>(
+    boot.fromCache ? "Loaded last sync · refreshing…" : null
+  );
+  const [bootError, setBootError] = useState<string | null>(null);
 
-  const rows = useMemo(() => buildRows(contestants), [contestants]);
+  const rows = useMemo(
+    () => (contestants ? buildRows(contestants) : []),
+    [contestants]
+  );
   const activeRows = useMemo(
     () => rows.filter((r) => r.status === "active"),
     [rows]
@@ -221,6 +248,7 @@ export default function App() {
   }
 
   const refreshingRef = useRef(false);
+  const hasBoardRef = useRef(!!boot.contestants);
 
   async function onRefresh(opts?: { quiet?: boolean }) {
     if (refreshingRef.current) return;
@@ -230,11 +258,25 @@ export default function App() {
     try {
       const result = await refreshFromKoyro();
       setContestants(result.contestants);
+      hasBoardRef.current = true;
       setUpdatedAt(result.updatedAt);
-      setRefreshMsg(`Synced ${result.contestants.length} housemates`);
+      setBootError(null);
+      saveBoardCache(result.contestants, result.updatedAt);
+      setRefreshMsg(
+        result.fromCache
+          ? `KOYRO slow · showing server cache · ${result.contestants.length} housemates`
+          : `Synced ${result.contestants.length} housemates`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Refresh failed";
       setRefreshMsg(msg);
+      if (!hasBoardRef.current) {
+        // First visit + upstream down: only then fall back to bundled roster
+        setContestants(CONTESTANTS.map((c) => applyHouseStatus({ ...c })));
+        hasBoardRef.current = true;
+        setUpdatedAt("Offline snapshot");
+        setBootError(msg);
+      }
     } finally {
       refreshingRef.current = false;
       setRefreshing(false);
@@ -299,8 +341,9 @@ export default function App() {
             <span className="title-line">Instagram Follower Board</span>
           </h1>
           <p className="sub">
-            18 housemates · live social scoreboard · tap any profile to open
-            Instagram
+            {contestants
+              ? `${activeRows.length} inside · ${eliminatedRows.length} out · live IG scoreboard`
+              : "Loading live Instagram scoreboard…"}
           </p>
           <div className="hero-actions">
             <button
@@ -345,10 +388,25 @@ export default function App() {
             </a>
             <span className="data-stamp">Updated · {updatedAt}</span>
             {refreshMsg ? <span className="refresh-msg">{refreshMsg}</span> : null}
+            {bootError ? (
+              <span className="refresh-msg">Live feed down · offline roster</span>
+            ) : null}
           </div>
         </div>
       </header>
 
+      {!contestants ? (
+        <section className="board-loading" aria-live="polite">
+          <div className="board-loading-card">
+            <span className="live-dot" />
+            <strong>Fetching live KOYRO counts…</strong>
+            <p>Numbers appear after sync — no stale baseline flash.</p>
+          </div>
+        </section>
+      ) : null}
+
+      {contestants ? (
+      <>
       <section className="stats" aria-label="Season highlights">
         <div className="stat">
           <strong>{fmtTotal(totalFollowers)}</strong>
@@ -809,6 +867,8 @@ export default function App() {
           </table>
         </div>
       </section>
+      </>
+      ) : null}
 
       <footer className="foot">
         <div className="foot-links">
