@@ -1,0 +1,184 @@
+/** Live housemate in/out from Wikipedia BB20 status table. */
+
+const WIKI_API =
+  "https://en.wikipedia.org/w/api.php?action=parse&page=Bigg_Boss_(Hindi_TV_series)_season_20&prop=wikitext&format=json";
+
+/** Short wiki names → Instagram handles used on the board. */
+const NAME_TO_HANDLE = {
+  aamrapali: "@aamrapali1101",
+  arishfa: "@arishfakhan138",
+  gullu: "@fun.with.gullu.g",
+  kanika: "@officialkanikamann",
+  mahhi: "@mahhivij",
+  qazi: "@qazitouqeer_official",
+  scout: "@scoutop",
+  uditi: "@uditisinghh",
+  yung: "@yung_dsa",
+  "yung dsa": "@yung_dsa",
+  love: "@lovegillkalakaar",
+  manish: "@abhinetamanishgoel",
+  aasif: "@aasifkhan_1",
+  asif: "@aasifkhan_1",
+  mary: "@mcmary.kom",
+  aman: "@gandhi_aman_",
+  nakul: "@nakul_dhull",
+  nakull: "@nakul_dhull",
+  rhiti: "@rhititiwari",
+  isha: "@isharikhi",
+  rohed: "@rohedkhan__",
+};
+
+let cache = null;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+
+function stripWiki(s) {
+  let t = String(s || "");
+  // Nested footnotes first
+  t = t.replace(/\{\{efn[\s\S]*?\}\}/gi, " ");
+  // Keep useful template labels
+  t = t.replace(/\{\{\s*Eliminated\s*\|\s*([^}|]+)\s*(?:\|[^}]*)?\}\}/gi, "$1");
+  t = t.replace(/\{\{\s*Quit\s*\|\s*([^}|]+)\s*(?:\|[^}]*)?\}\}/gi, "$1");
+  t = t.replace(/\{\{\s*cRemoved\s*\|\s*([^}|]+)\s*(?:\|[^}]*)?\}\}/gi, "$1");
+  t = t.replace(/\{\{\s*nowrap\s*\|\s*([^}]+)\}\}/gi, "$1");
+  t = t.replace(/\{\{[^}]*\}\}/g, " ");
+  t = t.replace(/<\/?[^>]+>/g, " ");
+  t = t.replace(/'{2,}/g, "");
+  t = t.replace(/\[\[[^\]]*\|([^\]]+)\]\]/g, "$1");
+  t = t.replace(/\[\[([^\]]+)\]\]/g, "$1");
+  return t.replace(/\s+/g, " ").trim();
+}
+
+function dayToWeek(day) {
+  if (!day || day < 1) return null;
+  return Math.max(1, Math.round(day / 7));
+}
+
+function parseStatusCell(raw, dayExited) {
+  const text = stripWiki(raw).toLowerCase();
+  const day = dayExited
+    ? Number(String(dayExited).match(/(\d+)/)?.[1])
+    : null;
+  const week = day ? dayToWeek(day) : null;
+  const weekBit = week ? `Week ${week}` : day ? `Day ${day}` : null;
+
+  if (/eject|remov/.test(text)) {
+    return {
+      status: "eliminated",
+      exitNote: weekBit
+        ? `${weekBit} · Removed`
+        : "Removed from house",
+    };
+  }
+  if (/walk|quit/.test(text)) {
+    return {
+      status: "eliminated",
+      exitNote: weekBit ? `${weekBit} · Walked out` : "Walked out",
+    };
+  }
+  if (/evict/.test(text)) {
+    return {
+      status: "eliminated",
+      exitNote: weekBit ? `${weekBit} · Evicted` : "Evicted",
+    };
+  }
+  // Nominated / House Captain / Finalist / Safe / Winner / Runner-up → still tracked as "inside" for board
+  if (
+    /nominat|captain|finalist|safe|winner|runner|in the house|present/.test(
+      text
+    ) ||
+    !text
+  ) {
+    return { status: "active" };
+  }
+  // Unknown but has exit day → treat as out
+  if (day) {
+    return {
+      status: "eliminated",
+      exitNote: weekBit ? `${weekBit} · Out` : "Out",
+    };
+  }
+  return { status: "active" };
+}
+
+function extractStatusTable(wikitext) {
+  const idx = wikitext.search(/housemates\s+status/i);
+  if (idx < 0) throw new Error("Wikipedia status section missing");
+  const slice = wikitext.slice(idx, idx + 12_000);
+  const tableMatch = slice.match(/\{\|[\s\S]*?\n\|\}/);
+  if (!tableMatch) throw new Error("Wikipedia status table missing");
+  return tableMatch[0];
+}
+
+function parseRows(table) {
+  const blocks = table.split(/\n\|-/).slice(1);
+  const byHandle = {};
+  for (const block of blocks) {
+    if (/^\s*\|\}/.test(block)) continue;
+    const cells = [];
+    for (const line of block.split("\n")) {
+      const m = line.match(/^(?:!|\|)(.*)$/);
+      if (!m) continue;
+      let cell = m[1];
+      // Drop style=… | payload
+      const pipe = cell.indexOf("|");
+      if (/style\s*=/i.test(cell) && pipe >= 0) {
+        cell = cell.slice(pipe + 1);
+      } else if (/^[\s\d]+$/.test(cell.trim()) && cells.length === 0) {
+        // Sr. number cell
+        cells.push(cell.trim());
+        continue;
+      }
+      cells.push(cell.trim());
+    }
+    // Expect: Sr, Name, Day entered, Day exited, Status
+    if (cells.length < 5) continue;
+    const name = stripWiki(cells[1]).split("(")[0].trim();
+    if (!name || /^\d+$/.test(name)) continue;
+    const key = name.toLowerCase();
+    const handle = NAME_TO_HANDLE[key];
+    if (!handle) continue;
+    const dayExited = stripWiki(cells[3]);
+    const statusRaw = cells.slice(4).join(" ");
+    byHandle[handle] = parseStatusCell(statusRaw, dayExited);
+  }
+  return byHandle;
+}
+
+export async function getHouseStatusLive() {
+  if (cache && Date.now() - cache.at < CACHE_TTL_MS) {
+    return { ...cache.payload, fromCache: true };
+  }
+
+  const res = await fetch(WIKI_API, {
+    headers: {
+      Accept: "application/json",
+      "User-Agent":
+        "BB20Followers/1.0 (+https://github.com/clancyplay/BB20Followers)",
+    },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`Wikipedia HTTP ${res.status}`);
+  const json = await res.json();
+  const wikitext = json?.parse?.wikitext?.["*"];
+  if (!wikitext) throw new Error("Wikipedia wikitext empty");
+
+  const table = extractStatusTable(wikitext);
+  const statuses = parseRows(table);
+  const count = Object.keys(statuses).length;
+  if (count < 8) throw new Error(`Only parsed ${count} statuses`);
+
+  const inside = Object.values(statuses).filter(
+    (s) => s.status === "active"
+  ).length;
+  const out = count - inside;
+
+  const payload = {
+    statuses,
+    inside,
+    out,
+    source: "wikipedia",
+    updatedAt: new Date().toISOString(),
+  };
+  cache = { at: Date.now(), payload };
+  return { ...payload, fromCache: false };
+}

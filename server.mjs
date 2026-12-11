@@ -3,6 +3,7 @@ import { createReadStream, existsSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachHouseRoom } from "./server/house-room.mjs";
+import { getHouseStatusLive } from "./server/house-status.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(__dirname, "dist");
@@ -250,6 +251,22 @@ const server = createServer(async (req, res) => {
 
   if (url.pathname === "/api/vibes") {
     await handleVibes(req, res);
+    return;
+  }
+
+  if (url.pathname === "/api/house-status") {
+    try {
+      const payload = await getHouseStatusLive();
+      json(res, 200, payload);
+    } catch (err) {
+      console.error("house-status error", err);
+      json(res, 502, {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Could not load live house status",
+      });
+    }
     return;
   }
 

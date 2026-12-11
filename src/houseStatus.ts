@@ -1,6 +1,6 @@
 import type { ContestantStatus } from "./data";
 
-/** Canonical in/out status — update here when Weekend Ka Vaar results drop. */
+/** Fallback in/out map when Wikipedia sync is down. */
 export type HouseStatus = {
   status: ContestantStatus;
   exitNote?: string;
@@ -37,6 +37,39 @@ export const HOUSE_STATUS: Record<string, HouseStatus> = {
   "@rohedkhan__": { status: "eliminated", exitNote: "Week 2 · Evicted" },
 };
 
+function handleKey(handle: string): string {
+  return handle.toLowerCase().startsWith("@")
+    ? handle.toLowerCase()
+    : `@${handle.toLowerCase()}`;
+}
+
+/** Live Wikipedia map overlays fallback; never reinstate someone local already marked out if live is missing them. */
+export function resolveHouseStatus(
+  handle: string,
+  live?: Record<string, HouseStatus> | null
+): HouseStatus | undefined {
+  const key = handleKey(handle);
+  const local = HOUSE_STATUS[key];
+  const remote = live?.[key];
+  if (!remote && !local) return undefined;
+  if (!remote) return local;
+  if (!local) return remote;
+
+  // Wiki says out → trust it (freshest eviction source)
+  if (remote.status === "eliminated") {
+    return {
+      status: "eliminated",
+      exitNote: remote.exitNote ?? local.exitNote,
+      note: local.note,
+    };
+  }
+
+  // Wiki says inside but local already out → keep out (wiki lag guard)
+  if (local.status === "eliminated") return local;
+
+  return { status: "active", note: local.note };
+}
+
 export function applyHouseStatus<
   T extends {
     handle: string;
@@ -44,11 +77,8 @@ export function applyHouseStatus<
     exitNote?: string;
     note?: string;
   },
->(c: T): T {
-  const key = c.handle.toLowerCase().startsWith("@")
-    ? c.handle.toLowerCase()
-    : `@${c.handle.toLowerCase()}`;
-  const hs = HOUSE_STATUS[key];
+>(c: T, live?: Record<string, HouseStatus> | null): T {
+  const hs = resolveHouseStatus(c.handle, live);
   if (!hs) return c;
   return {
     ...c,
@@ -56,4 +86,58 @@ export function applyHouseStatus<
     exitNote: hs.exitNote,
     note: hs.note ?? (hs.status === "eliminated" ? undefined : c.note),
   };
+}
+
+export type LiveHouseStatusResponse = {
+  statuses: Record<string, HouseStatus>;
+  inside: number;
+  out: number;
+  source: string;
+  updatedAt: string;
+  fromCache?: boolean;
+};
+
+const LIVE_CACHE_KEY = "bb20-house-status-v1";
+
+export function loadCachedLiveStatus(): Record<string, HouseStatus> | null {
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { statuses?: Record<string, HouseStatus> };
+    if (!parsed.statuses || Object.keys(parsed.statuses).length < 5) return null;
+    return parsed.statuses;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedLiveStatus(statuses: Record<string, HouseStatus>) {
+  try {
+    localStorage.setItem(
+      LIVE_CACHE_KEY,
+      JSON.stringify({ statuses, savedAt: Date.now() })
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function fetchLiveHouseStatus(
+  signal?: AbortSignal
+): Promise<Record<string, HouseStatus> | null> {
+  try {
+    const res = await fetch("/api/house-status", {
+      signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) return loadCachedLiveStatus();
+    const body = (await res.json()) as LiveHouseStatusResponse;
+    if (!body?.statuses || Object.keys(body.statuses).length < 5) {
+      return loadCachedLiveStatus();
+    }
+    saveCachedLiveStatus(body.statuses);
+    return body.statuses;
+  } catch {
+    return loadCachedLiveStatus();
+  }
 }

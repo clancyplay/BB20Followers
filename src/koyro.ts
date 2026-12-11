@@ -1,5 +1,9 @@
 import { CONTESTANTS, type Contestant } from "./data";
-import { applyHouseStatus } from "./houseStatus";
+import {
+  applyHouseStatus,
+  fetchLiveHouseStatus,
+  type HouseStatus,
+} from "./houseStatus";
 
 type Growth = {
   absolute?: number;
@@ -63,7 +67,10 @@ function extractInitialAnalytics(html: string): KoyroRow[] {
   return parsed;
 }
 
-function mergeWithBaselines(rows: KoyroRow[]): Contestant[] {
+function mergeWithBaselines(
+  rows: KoyroRow[],
+  liveStatus?: Record<string, HouseStatus> | null
+): Contestant[] {
   const byHandle = new Map(
     CONTESTANTS.map((c) => [c.handle.replace(/^@/, "").toLowerCase(), c])
   );
@@ -99,7 +106,7 @@ function mergeWithBaselines(rows: KoyroRow[]): Contestant[] {
           note: "New on KOYRO",
         };
 
-    merged.push(applyHouseStatus(next));
+    merged.push(applyHouseStatus(next, liveStatus));
   }
 
   if (merged.length < 8) {
@@ -110,7 +117,7 @@ function mergeWithBaselines(rows: KoyroRow[]): Contestant[] {
   const seen = new Set(merged.map((m) => m.handle.toLowerCase()));
   for (const c of CONTESTANTS) {
     if (!seen.has(c.handle.toLowerCase())) {
-      merged.push(applyHouseStatus({ ...c }));
+      merged.push(applyHouseStatus({ ...c }, liveStatus));
     }
   }
   return merged;
@@ -148,10 +155,14 @@ function formatUpdatedAt(raw: string | undefined): string {
 export async function refreshFromKoyro(
   signal?: AbortSignal
 ): Promise<RefreshResult> {
-  const res = await fetch("/koyro/shows/bigg-boss/season-20", {
-    signal,
-    headers: { Accept: "text/html" },
-  });
+  const [koyroRes, liveStatus] = await Promise.all([
+    fetch("/koyro/shows/bigg-boss/season-20", {
+      signal,
+      headers: { Accept: "text/html" },
+    }),
+    fetchLiveHouseStatus(signal),
+  ]);
+  const res = koyroRes;
   if (!res.ok) {
     let detail = `KOYRO HTTP ${res.status}`;
     try {
@@ -168,7 +179,7 @@ export async function refreshFromKoyro(
     throw new Error(body.error || "KOYRO unavailable");
   }
   const rows = extractInitialAnalytics(html);
-  const contestants = mergeWithBaselines(rows);
+  const contestants = mergeWithBaselines(rows, liveStatus);
   const updatedAt = formatUpdatedAt(
     rows.find((r) => r.lastUpdated)?.lastUpdated
   );

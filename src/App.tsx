@@ -22,7 +22,7 @@ import {
   type Contestant,
 } from "./data";
 import { loadBoardCache, saveBoardCache } from "./boardCache";
-import { applyHouseStatus } from "./houseStatus";
+import { applyHouseStatus, loadCachedLiveStatus } from "./houseStatus";
 import { refreshFromKoyro } from "./koyro";
 import { SOCIAL, HOTSTAR, instagramProfileUrl } from "./links";
 import BroadcastBar from "./BroadcastBar";
@@ -120,9 +120,10 @@ function initialBoard(): {
   fromCache: boolean;
 } {
   const cached = loadBoardCache();
+  const live = loadCachedLiveStatus();
   if (cached) {
     return {
-      contestants: cached.contestants.map((c) => applyHouseStatus(c)),
+      contestants: cached.contestants.map((c) => applyHouseStatus(c, live)),
       updatedAt: cached.updatedAt,
       fromCache: true,
     };
@@ -272,7 +273,11 @@ export default function App() {
       setRefreshMsg(msg);
       if (!hasBoardRef.current) {
         // First visit + upstream down: only then fall back to bundled roster
-        setContestants(CONTESTANTS.map((c) => applyHouseStatus({ ...c })));
+        setContestants(
+          CONTESTANTS.map((c) =>
+            applyHouseStatus({ ...c }, loadCachedLiveStatus())
+          )
+        );
         hasBoardRef.current = true;
         setUpdatedAt("Offline snapshot");
         setBootError(msg);
