@@ -24,9 +24,12 @@ import {
 import { loadBoardCache, saveBoardCache } from "./boardCache";
 import { applyHouseStatus, loadCachedLiveStatus } from "./houseStatus";
 import { refreshBoard } from "./koyro";
+import { scoreHouse } from "./bbb";
+import { BbbStrip } from "./BbbPage";
 import { SOCIAL, HOTSTAR, instagramProfileUrl } from "./links";
 import BroadcastBar from "./BroadcastBar";
 import "./App.css";
+import "./bbb.css";
 
 type StatusFilter = "all" | "active" | "eliminated";
 
@@ -151,6 +154,10 @@ export default function App() {
     () => (contestants ? buildRows(contestants) : []),
     [contestants]
   );
+  const bbbRows = useMemo(
+    () => (contestants ? scoreHouse(contestants) : []),
+    [contestants]
+  );
   const activeRows = useMemo(
     () => rows.filter((r) => r.status === "active"),
     [rows]
@@ -264,9 +271,9 @@ export default function App() {
       setBootError(null);
       saveBoardCache(result.contestants, result.updatedAt);
       setRefreshMsg(
-        result.fromCache
-          ? `Board ready · ${result.contestants.length} housemates`
-          : `Synced ${result.contestants.length} housemates`
+        result.source === "realitytally"
+          ? `RealityTally · ${result.contestants.length} housemates`
+          : `Saved board · ${result.contestants.length} housemates`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Refresh failed";
@@ -343,7 +350,7 @@ export default function App() {
           </p>
           <h1>
             <span className="brand-line">BIGG BOSS 20</span>
-            <span className="title-line">Instagram Follower Board</span>
+            <span className="title-line">Follower Board · BBB Score</span>
           </h1>
           <p className="sub">
             {contestants
@@ -404,14 +411,15 @@ export default function App() {
         <section className="board-loading" aria-live="polite">
           <div className="board-loading-card">
             <span className="live-dot" />
-            <strong>Fetching live KOYRO counts…</strong>
-            <p>Numbers appear after sync — no stale baseline flash.</p>
+            <strong>Fetching live follower counts…</strong>
+            <p>BBB Score and the board appear together once the read lands.</p>
           </div>
         </section>
       ) : null}
 
       {contestants ? (
       <>
+      <BbbStrip rows={bbbRows} />
       <section className="stats" aria-label="Season highlights">
         <div className="stat">
           <strong>{fmtTotal(totalFollowers)}</strong>
@@ -887,18 +895,20 @@ export default function App() {
             Stream on Hotstar
           </a>
           <span aria-hidden="true">·</span>
+          <Link to="/bbb">BBB Score</Link>
+          <span aria-hidden="true">·</span>
           <a
-            href="https://koyro.in/shows/bigg-boss/season-20"
+            href="https://realitytally.com/bigg-boss/season-20/"
             target="_blank"
             rel="noopener noreferrer"
           >
-            KOYRO data
+            RealityTally data
           </a>
         </div>
         <p>
-          Fan board by Big Boss Gossip Verse · entry baselines from premiere /
-          5 Sept reports · not official Bigg Boss / Colors / JioHotstar stats ·
-          vote only via official JioHotstar app
+          Fan board by Big Boss Gossip Verse · follower counts via RealityTally
+          (Instagram, 4×/day) · not official Bigg Boss / Colors / JioHotstar
+          stats · vote only via official JioHotstar app
         </p>
       </footer>
     </div>

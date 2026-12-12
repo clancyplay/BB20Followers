@@ -15,6 +15,7 @@ import {
   buildSeedKoyroHtml,
   loadBoardSnapshot,
 } from "./server/board-snapshot.mjs";
+import { getRealityTallyBoard } from "./server/realitytally.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(__dirname, "dist");
@@ -358,6 +359,40 @@ async function proxyKoyro(req, res, path) {
     }
   }
 
+  if (isAvatar) {
+    if (Date.now() < avatarSkipUntil) {
+      serveAvatarPlaceholder(res);
+      return;
+    }
+    try {
+      const upstream = await undiciFetch(target, {
+        dispatcher: koyroAgent,
+        headers: { Accept: "image/*,*/*", "User-Agent": "BB20Followers/1.0" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!upstream.ok) throw new Error(`avatar HTTP ${upstream.status}`);
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      avatarSkipUntil = 0;
+      avatarFailLogged = false;
+      res.writeHead(200, {
+        "Content-Type": upstream.headers.get("content-type") || "image/jpeg",
+        "Cache-Control": "public, max-age=3600",
+        "X-Koyro-Cache": "MISS",
+      });
+      res.end(buf);
+      return;
+    } catch (err) {
+      avatarSkipUntil = Date.now() + 30 * 60 * 1000;
+      if (!avatarFailLogged) {
+        console.warn("KOYRO avatars unavailable:", shortErr(err));
+        avatarFailLogged = true;
+      }
+      serveAvatarPlaceholder(res);
+      return;
+    }
+  }
+
   try {
     const upstream = await fetchKoyroWithRetry(
       target,
@@ -389,15 +424,34 @@ async function proxyKoyro(req, res, path) {
 }
 
 function startKoyroWarmer() {
-  // Seed first so traffic never 502s while DNS is dead
+  // Board counts come from RealityTally. Keep the seed HTML only so old
+  // /koyro season requests still return something without hitting dead DNS.
   getSeasonCache();
-  void refreshSeasonCache().catch(() => {});
-  setInterval(() => {
-    void refreshSeasonCache().catch(() => {});
-  }, KOYRO_FRESH_MS).unref?.();
 }
 
-function handleBoardApi(_req, res) {
+const AVATAR_SVG = Buffer.from(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="48" fill="#1c1a16"/><circle cx="48" cy="38" r="14" fill="#c6f432"/><rect x="24" y="58" width="48" height="22" rx="11" fill="#c6f432"/></svg>`
+);
+let avatarSkipUntil = 0;
+let avatarFailLogged = false;
+
+function serveAvatarPlaceholder(res) {
+  res.writeHead(200, {
+    "Content-Type": "image/svg+xml",
+    "Cache-Control": "public, max-age=300",
+    "X-Koyro-Cache": "PLACEHOLDER",
+  });
+  res.end(AVATAR_SVG);
+}
+
+async function handleBoardApi(_req, res) {
+  try {
+    const live = await getRealityTallyBoard();
+    json(res, 200, live);
+    return;
+  } catch (err) {
+    console.warn("RealityTally board failed:", err?.message || err);
+  }
   const snapshot = loadBoardSnapshot();
   if (!snapshot) {
     json(res, 404, { error: "No board snapshot" });
@@ -406,7 +460,7 @@ function handleBoardApi(_req, res) {
   json(res, 200, {
     contestants: snapshot.contestants,
     updatedAt: snapshot.updatedAt,
-    source: snapshot.source || "snapshot",
+    source: "snapshot",
     fromCache: true,
   });
 }
@@ -471,7 +525,26 @@ const server = createServer(async (req, res) => {
   }
 
   if (url.pathname === "/api/board") {
-    handleBoardApi(req, res);
+    await handleBoardApi(req, res);
+    return;
+  }
+
+  if (url.pathname.startsWith("/api/avatar/")) {
+    const handle = decodeURIComponent(
+      url.pathname.slice("/api/avatar/".length)
+    )
+      .replace(/[^a-z0-9._]/gi, "")
+      .toLowerCase();
+    const file = join(DATA_DIR, "avatars", `${handle}.jpg`);
+    if (handle && existsSync(file)) {
+      res.writeHead(200, {
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "public, max-age=3600",
+      });
+      createReadStream(file).pipe(res);
+      return;
+    }
+    serveAvatarPlaceholder(res);
     return;
   }
 

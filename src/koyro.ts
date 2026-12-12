@@ -127,6 +127,7 @@ export type RefreshResult = {
   contestants: Contestant[];
   updatedAt: string;
   fromCache?: boolean;
+  source?: string;
 };
 
 function formatUpdatedAt(raw: string | undefined): string {
@@ -211,6 +212,8 @@ export async function refreshFromSnapshot(
       note?: string;
     }>;
     updatedAt?: string;
+    source?: string;
+    fromCache?: boolean;
   };
   if (!Array.isArray(body.contestants) || body.contestants.length < 5) {
     throw new Error("Board snapshot empty");
@@ -243,14 +246,12 @@ export async function refreshFromSnapshot(
   return {
     contestants,
     updatedAt: body.updatedAt || "Snapshot",
-    fromCache: true,
+    fromCache: body.source !== "realitytally",
+    source: body.source,
   };
 }
 
+/** Live counts come from RealityTally. /api/board falls back to the last snapshot. */
 export async function refreshBoard(signal?: AbortSignal): Promise<RefreshResult> {
-  try {
-    return await refreshFromKoyro(signal);
-  } catch {
-    return refreshFromSnapshot(signal);
-  }
+  return refreshFromSnapshot(signal);
 }

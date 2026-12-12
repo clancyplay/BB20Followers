@@ -230,8 +230,15 @@ export const CONTESTANTS: Contestant[] = [
   },
 ];
 
-export function avatarUrl(avatarId: string): string {
-  return `/koyro/api/contestants/${avatarId}/avatar`;
+const HANDLE_BY_AVATAR = new Map(
+  CONTESTANTS.map((c) => [c.avatarId, c.handle.replace(/^@/, "").toLowerCase()])
+);
+
+/** Profile photos are cached from public Instagram portraits, keyed by handle. */
+export function avatarUrl(idOrHandle: string): string {
+  const raw = idOrHandle.replace(/^@/, "");
+  const handle = (HANDLE_BY_AVATAR.get(idOrHandle) || raw).toLowerCase();
+  return `/api/avatar/${encodeURIComponent(handle)}`;
 }
 
 export function periodGain(current: number, pct: number): number {
