@@ -184,6 +184,73 @@ export async function refreshFromKoyro(
     rows.find((r) => r.lastUpdated)?.lastUpdated
   );
   const cacheHdr = (res.headers.get("x-koyro-cache") || "").toUpperCase();
-  const fromCache = cacheHdr === "HIT" || cacheHdr === "STALE";
+  const fromCache =
+    cacheHdr === "HIT" || cacheHdr === "STALE" || cacheHdr === "SEED";
   return { contestants, updatedAt, fromCache };
+}
+
+/** Fallback when koyro.in DNS is dead — server seed snapshot. */
+export async function refreshFromSnapshot(
+  signal?: AbortSignal
+): Promise<RefreshResult> {
+  const [boardRes, liveStatus] = await Promise.all([
+    fetch("/api/board", { signal, headers: { Accept: "application/json" } }),
+    fetchLiveHouseStatus(signal),
+  ]);
+  if (!boardRes.ok) throw new Error(`Board snapshot HTTP ${boardRes.status}`);
+  const body = (await boardRes.json()) as {
+    contestants?: Array<{
+      name: string;
+      handle: string;
+      followers: number;
+      pct24: number;
+      pct7: number;
+      pct30: number;
+      entry: number;
+      avatarId: string;
+      note?: string;
+    }>;
+    updatedAt?: string;
+  };
+  if (!Array.isArray(body.contestants) || body.contestants.length < 5) {
+    throw new Error("Board snapshot empty");
+  }
+
+  const byHandle = new Map(
+    CONTESTANTS.map((c) => [c.handle.toLowerCase(), c])
+  );
+  const contestants = body.contestants.map((row) => {
+    const handle = row.handle.toLowerCase().startsWith("@")
+      ? row.handle.toLowerCase()
+      : `@${row.handle.toLowerCase()}`;
+    const base = byHandle.get(handle);
+    const next: Contestant = {
+      name: row.name || base?.name || handle,
+      handle,
+      followers: Math.round(row.followers),
+      pct24: Number(row.pct24 ?? base?.pct24 ?? 0),
+      pct7: Number(row.pct7 ?? base?.pct7 ?? 0),
+      pct30: Number(row.pct30 ?? base?.pct30 ?? 0),
+      entry: Number(row.entry ?? base?.entry ?? row.followers),
+      avatarId: row.avatarId || base?.avatarId || "",
+      status: base?.status ?? "active",
+      note: row.note ?? base?.note,
+      exitNote: base?.exitNote,
+    };
+    return applyHouseStatus(next, liveStatus);
+  });
+
+  return {
+    contestants,
+    updatedAt: body.updatedAt || "Snapshot",
+    fromCache: true,
+  };
+}
+
+export async function refreshBoard(signal?: AbortSignal): Promise<RefreshResult> {
+  try {
+    return await refreshFromKoyro(signal);
+  } catch {
+    return refreshFromSnapshot(signal);
+  }
 }

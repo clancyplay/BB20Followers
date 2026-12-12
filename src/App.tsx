@@ -23,7 +23,7 @@ import {
 } from "./data";
 import { loadBoardCache, saveBoardCache } from "./boardCache";
 import { applyHouseStatus, loadCachedLiveStatus } from "./houseStatus";
-import { refreshFromKoyro } from "./koyro";
+import { refreshBoard } from "./koyro";
 import { SOCIAL, HOTSTAR, instagramProfileUrl } from "./links";
 import BroadcastBar from "./BroadcastBar";
 import "./App.css";
@@ -257,7 +257,7 @@ export default function App() {
     setRefreshing(true);
     if (!opts?.quiet) setRefreshMsg(null);
     try {
-      const result = await refreshFromKoyro();
+      const result = await refreshBoard();
       setContestants(result.contestants);
       hasBoardRef.current = true;
       setUpdatedAt(result.updatedAt);
@@ -265,7 +265,7 @@ export default function App() {
       saveBoardCache(result.contestants, result.updatedAt);
       setRefreshMsg(
         result.fromCache
-          ? `Live board from cache · ${result.contestants.length} housemates`
+          ? `Board ready · ${result.contestants.length} housemates`
           : `Synced ${result.contestants.length} housemates`
       );
     } catch (err) {

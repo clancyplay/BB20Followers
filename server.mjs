@@ -11,6 +11,10 @@ import { fileURLToPath } from "node:url";
 import { Agent, fetch as undiciFetch } from "undici";
 import { attachHouseRoom } from "./server/house-room.mjs";
 import { getHouseStatusLive } from "./server/house-status.mjs";
+import {
+  buildSeedKoyroHtml,
+  loadBoardSnapshot,
+} from "./server/board-snapshot.mjs";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const DIST = join(__dirname, "dist");
@@ -139,9 +143,14 @@ async function handleVibes(req, res) {
 /** Season HTML cache — memory + disk so cold starts / DNS blips don't blank the board. */
 const koyroPageCache = new Map();
 const KOYRO_FRESH_MS = 5 * 60 * 1000;
+const KOYRO_RETRY_BASE_MS = 5 * 60 * 1000;
+const KOYRO_RETRY_MAX_MS = 60 * 60 * 1000;
 const KOYRO_DISK = join(DATA_DIR, "koyro-season-20.html");
 const KOYRO_DISK_META = join(DATA_DIR, "koyro-season-20.meta.json");
 let koyroRefreshInFlight = null;
+let koyroFailStreak = 0;
+let koyroNextAttemptAt = 0;
+let koyroLastLoggedFail = "";
 
 function loadDiskSeasonCache() {
   try {
@@ -174,6 +183,20 @@ function saveDiskSeasonCache(entry) {
   }
 }
 
+function ensureSeedSeasonCache() {
+  const snapshot = loadBoardSnapshot();
+  if (!snapshot) return null;
+  const html = buildSeedKoyroHtml(snapshot);
+  const entry = {
+    buf: Buffer.from(html, "utf8"),
+    ct: "text/html; charset=utf-8",
+    at: 0, // force STALE so we still try live KOYRO when DNS recovers
+    seed: true,
+  };
+  koyroPageCache.set(SEASON_PATH, entry);
+  return entry;
+}
+
 function getSeasonCache() {
   const key = SEASON_PATH;
   let cached = koyroPageCache.get(key);
@@ -181,6 +204,7 @@ function getSeasonCache() {
     cached = loadDiskSeasonCache();
     if (cached) koyroPageCache.set(key, cached);
   }
+  if (!cached) cached = ensureSeedSeasonCache();
   return cached || null;
 }
 
@@ -231,6 +255,11 @@ async function fetchKoyroWithRetry(target, accept, attempts = 3) {
 }
 
 async function refreshSeasonCache() {
+  if (Date.now() < koyroNextAttemptAt) {
+    const cached = getSeasonCache();
+    if (cached) return cached;
+    throw new Error("KOYRO cooling down after DNS failures");
+  }
   if (koyroRefreshInFlight) return koyroRefreshInFlight;
   koyroRefreshInFlight = (async () => {
     try {
@@ -244,7 +273,27 @@ async function refreshSeasonCache() {
       }
       const ct =
         upstream.headers.get("content-type") || "text/html; charset=utf-8";
+      koyroFailStreak = 0;
+      koyroNextAttemptAt = 0;
+      koyroLastLoggedFail = "";
       return putSeasonCache(buf, ct);
+    } catch (err) {
+      koyroFailStreak += 1;
+      const delay = Math.min(
+        KOYRO_RETRY_MAX_MS,
+        KOYRO_RETRY_BASE_MS * 2 ** Math.min(koyroFailStreak - 1, 4)
+      );
+      koyroNextAttemptAt = Date.now() + delay;
+      const msg = shortErr(err);
+      if (msg !== koyroLastLoggedFail) {
+        console.warn(
+          `KOYRO unreachable (${msg}) — serving snapshot, retry in ${Math.round(delay / 60000)}m`
+        );
+        koyroLastLoggedFail = msg;
+      }
+      const cached = getSeasonCache();
+      if (cached) return cached;
+      throw err;
     } finally {
       koyroRefreshInFlight = null;
     }
@@ -280,21 +329,21 @@ async function proxyKoyro(req, res, path) {
   if (isSeasonPage) {
     const cached = getSeasonCache();
     const age = cached ? Date.now() - cached.at : Infinity;
-    if (cached && age < KOYRO_FRESH_MS) {
+    if (cached && age < KOYRO_FRESH_MS && !cached.seed) {
       serveCachedSeason(res, cached, "HIT");
       return;
     }
     if (cached) {
       // Stale-while-revalidate: answer now, refresh in background
-      serveCachedSeason(res, cached, "STALE");
-      void refreshSeasonCache().catch((err) => {
-        console.warn("KOYRO background refresh failed:", shortErr(err));
+      serveCachedSeason(res, cached, cached.seed ? "SEED" : "STALE");
+      void refreshSeasonCache().catch(() => {
+        /* already logged with backoff */
       });
       return;
     }
     try {
       const entry = await refreshSeasonCache();
-      serveCachedSeason(res, entry, "MISS");
+      serveCachedSeason(res, entry, entry.seed ? "SEED" : "MISS");
       return;
     } catch (err) {
       console.warn("KOYRO proxy error:", shortErr(err));
@@ -340,15 +389,26 @@ async function proxyKoyro(req, res, path) {
 }
 
 function startKoyroWarmer() {
-  // Warm once on boot, then every 5 minutes so STALE is rare
-  void refreshSeasonCache().catch((err) => {
-    console.warn("KOYRO warm-up failed:", shortErr(err));
-  });
+  // Seed first so traffic never 502s while DNS is dead
+  getSeasonCache();
+  void refreshSeasonCache().catch(() => {});
   setInterval(() => {
-    void refreshSeasonCache().catch((err) => {
-      console.warn("KOYRO warm refresh failed:", shortErr(err));
-    });
+    void refreshSeasonCache().catch(() => {});
   }, KOYRO_FRESH_MS).unref?.();
+}
+
+function handleBoardApi(_req, res) {
+  const snapshot = loadBoardSnapshot();
+  if (!snapshot) {
+    json(res, 404, { error: "No board snapshot" });
+    return;
+  }
+  json(res, 200, {
+    contestants: snapshot.contestants,
+    updatedAt: snapshot.updatedAt,
+    source: snapshot.source || "snapshot",
+    fromCache: true,
+  });
 }
 
 function safeStaticPath(urlPath) {
@@ -407,6 +467,11 @@ const server = createServer(async (req, res) => {
             : "Could not load live house status",
       });
     }
+    return;
+  }
+
+  if (url.pathname === "/api/board") {
+    handleBoardApi(req, res);
     return;
   }
 
