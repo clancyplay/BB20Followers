@@ -183,6 +183,7 @@ export async function refreshFromKoyro(
   const updatedAt = formatUpdatedAt(
     rows.find((r) => r.lastUpdated)?.lastUpdated
   );
-  const fromCache = res.headers.get("x-koyro-cache") === "HIT";
+  const cacheHdr = (res.headers.get("x-koyro-cache") || "").toUpperCase();
+  const fromCache = cacheHdr === "HIT" || cacheHdr === "STALE";
   return { contestants, updatedAt, fromCache };
 }

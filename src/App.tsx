@@ -265,7 +265,7 @@ export default function App() {
       saveBoardCache(result.contestants, result.updatedAt);
       setRefreshMsg(
         result.fromCache
-          ? `KOYRO slow · showing server cache · ${result.contestants.length} housemates`
+          ? `Live board from cache · ${result.contestants.length} housemates`
           : `Synced ${result.contestants.length} housemates`
       );
     } catch (err) {
