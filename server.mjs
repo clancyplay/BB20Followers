@@ -535,7 +535,9 @@ const server = createServer(async (req, res) => {
     )
       .replace(/[^a-z0-9._]/gi, "")
       .toLowerCase();
-    const file = join(DATA_DIR, "avatars", `${handle}.jpg`);
+    const cached = join(DATA_DIR, "avatars", `${handle}.jpg`);
+    const shipped = join(DIST, "avatars", `${handle}.jpg`);
+    const file = existsSync(cached) ? cached : shipped;
     if (handle && existsSync(file)) {
       res.writeHead(200, {
         "Content-Type": "image/jpeg",

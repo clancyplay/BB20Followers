@@ -75,21 +75,12 @@ function parseHistory(html) {
 }
 
 function parsePhotoUrl(html) {
-  const re =
-    /class="([^"]*\bav\b[^"]*)"(?:\s+style="--s:(\d+)px")?[\s\S]{0,500}?<img[^>]+src="(https:\/\/scontent[^"]+)"/gi;
-  let best = null;
-  let bestSize = -1;
-  let m;
-  while ((m = re.exec(html))) {
-    const cls = m[1];
-    if (!/\blive\b/.test(cls) && !/\bring\b/.test(cls)) continue;
-    const size = Number(m[2] || 0);
-    if (size >= bestSize) {
-      bestSize = size;
-      best = m[3].replace(/&amp;/g, "&");
-    }
-  }
-  return best;
+  // Portrait sitting beside the person's name, not the host image in the site header.
+  const own = html.match(
+    /<span class="av[^"]*"[\s\S]{0,1200}?<img[^>]+src="(https:\/\/scontent[^"]+)"[\s\S]{0,400}?<\/span>\s*<div class="who"/i
+  );
+  if (own) return own[1].replace(/&amp;/g, "&");
+  return null;
 }
 
 async function cacheProfilePhoto(handle, url) {

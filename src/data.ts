@@ -234,11 +234,11 @@ const HANDLE_BY_AVATAR = new Map(
   CONTESTANTS.map((c) => [c.avatarId, c.handle.replace(/^@/, "").toLowerCase()])
 );
 
-/** Profile photos are cached from public Instagram portraits, keyed by handle. */
+/** Shipped portraits in /avatars so every device gets them, not only this machine's cache. */
 export function avatarUrl(idOrHandle: string): string {
   const raw = idOrHandle.replace(/^@/, "");
   const handle = (HANDLE_BY_AVATAR.get(idOrHandle) || raw).toLowerCase();
-  return `/api/avatar/${encodeURIComponent(handle)}`;
+  return `/avatars/${encodeURIComponent(handle)}.jpg`;
 }
 
 export function periodGain(current: number, pct: number): number {
