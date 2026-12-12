@@ -53,6 +53,17 @@ function dayToWeek(day) {
   return Math.max(1, Math.round(day / 7));
 }
 
+/** Day 0 is the 6 Sept 2026 premiere. Don't surface an eviction before that day's 9:30 PM IST episode. */
+const PREMIERE_MS = Date.parse("2026-09-06T00:00:00+05:30");
+const REVEAL_AT_MINUTES = 21 * 60 + 30;
+
+function evictionHasAired(day) {
+  if (!day || !Number.isFinite(day)) return true;
+  const revealAt =
+    PREMIERE_MS + day * 86_400_000 + REVEAL_AT_MINUTES * 60_000;
+  return Date.now() >= revealAt;
+}
+
 function parseStatusCell(raw, dayExited) {
   const text = stripWiki(raw).toLowerCase();
   const day = dayExited
@@ -139,7 +150,14 @@ function parseRows(table) {
     if (!handle) continue;
     const dayExited = stripWiki(cells[3]);
     const statusRaw = cells.slice(4).join(" ");
-    byHandle[handle] = parseStatusCell(statusRaw, dayExited);
+    const parsed = parseStatusCell(statusRaw, dayExited);
+    const exitDay = Number(String(dayExited).match(/(\d+)/)?.[1]);
+    // Wikipedia often writes the result before Weekend Ka Vaar airs.
+    if (parsed.status === "eliminated" && !evictionHasAired(exitDay)) {
+      byHandle[handle] = { status: "active" };
+    } else {
+      byHandle[handle] = parsed;
+    }
   }
   return byHandle;
 }

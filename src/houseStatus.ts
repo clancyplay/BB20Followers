@@ -97,7 +97,7 @@ export type LiveHouseStatusResponse = {
   fromCache?: boolean;
 };
 
-const LIVE_CACHE_KEY = "bb20-house-status-v1";
+const LIVE_CACHE_KEY = "bb20-house-status-v2";
 
 export function loadCachedLiveStatus(): Record<string, HouseStatus> | null {
   try {
