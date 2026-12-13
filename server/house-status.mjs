@@ -53,15 +53,28 @@ function dayToWeek(day) {
   return Math.max(1, Math.round(day / 7));
 }
 
-/** Day 0 is the 6 Sept 2026 premiere. Don't surface an eviction before that day's 9:30 PM IST episode. */
+/**
+ * Day 0 is midnight IST on the 6 Sept 2026 premiere.
+ * Wikipedia "Day N" is that many midnights later. The episode announces
+ * the exit around 10:00 PM IST the evening before that midnight, so the
+ * board flips then — not the next night, and not before the episode.
+ */
 const PREMIERE_MS = Date.parse("2026-09-06T00:00:00+05:30");
-const REVEAL_AT_MINUTES = 21 * 60 + 30;
+const ANNOUNCE_BEFORE_MIDNIGHT_MS = 2 * 60 * 60 * 1000;
 
 function evictionHasAired(day) {
   if (!day || !Number.isFinite(day)) return true;
   const revealAt =
-    PREMIERE_MS + day * 86_400_000 + REVEAL_AT_MINUTES * 60_000;
+    PREMIERE_MS + day * 86_400_000 - ANNOUNCE_BEFORE_MIDNIGHT_MS;
   return Date.now() >= revealAt;
+}
+
+function forBroadcast(row) {
+  if (row.status === "eliminated" && !evictionHasAired(row.exitDay)) {
+    return { status: "active" };
+  }
+  const { exitDay: _exitDay, ...rest } = row;
+  return rest;
 }
 
 function parseStatusCell(raw, dayExited) {
@@ -152,19 +165,37 @@ function parseRows(table) {
     const statusRaw = cells.slice(4).join(" ");
     const parsed = parseStatusCell(statusRaw, dayExited);
     const exitDay = Number(String(dayExited).match(/(\d+)/)?.[1]);
-    // Wikipedia often writes the result before Weekend Ka Vaar airs.
-    if (parsed.status === "eliminated" && !evictionHasAired(exitDay)) {
-      byHandle[handle] = { status: "active" };
-    } else {
-      byHandle[handle] = parsed;
-    }
+    byHandle[handle] = {
+      ...parsed,
+      exitDay: Number.isFinite(exitDay) ? exitDay : null,
+    };
   }
   return byHandle;
 }
 
+function payloadFrom(rawStatuses, fromCache) {
+  const statuses = {};
+  for (const [handle, row] of Object.entries(rawStatuses)) {
+    statuses[handle] = forBroadcast(row);
+  }
+  const count = Object.keys(statuses).length;
+  const inside = Object.values(statuses).filter(
+    (s) => s.status === "active"
+  ).length;
+  return {
+    statuses,
+    inside,
+    out: count - inside,
+    source: "wikipedia",
+    updatedAt: new Date().toISOString(),
+    fromCache,
+  };
+}
+
 export async function getHouseStatusLive() {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) {
-    return { ...cache.payload, fromCache: true };
+    // Re-apply the 10 PM gate on every read so a warm cache still flips on time.
+    return payloadFrom(cache.raw, true);
   }
 
   const res = await fetch(WIKI_API, {
@@ -181,22 +212,10 @@ export async function getHouseStatusLive() {
   if (!wikitext) throw new Error("Wikipedia wikitext empty");
 
   const table = extractStatusTable(wikitext);
-  const statuses = parseRows(table);
-  const count = Object.keys(statuses).length;
+  const raw = parseRows(table);
+  const count = Object.keys(raw).length;
   if (count < 8) throw new Error(`Only parsed ${count} statuses`);
 
-  const inside = Object.values(statuses).filter(
-    (s) => s.status === "active"
-  ).length;
-  const out = count - inside;
-
-  const payload = {
-    statuses,
-    inside,
-    out,
-    source: "wikipedia",
-    updatedAt: new Date().toISOString(),
-  };
-  cache = { at: Date.now(), payload };
-  return { ...payload, fromCache: false };
+  cache = { at: Date.now(), raw };
+  return payloadFrom(raw, false);
 }
