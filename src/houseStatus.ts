@@ -8,8 +8,11 @@ export type HouseStatus = {
 };
 
 export const HOUSE_STATUS: Record<string, HouseStatus> = {
-  "@yung_dsa": { status: "active" },
-  "@qazitouqeer_official": { status: "active" },
+  "@yung_dsa": { status: "eliminated", exitNote: "Winner" },
+  "@qazitouqeer_official": {
+    status: "eliminated",
+    exitNote: "1st Runner-up",
+  },
 
   "@scoutop": { status: "eliminated", exitNote: "Week 15 · 2nd Runner-up" },
   "@fun.with.gullu.g": { status: "eliminated", exitNote: "Week 15 · 3rd Runner-up" },
@@ -92,12 +95,25 @@ export type LiveHouseStatusResponse = {
   statuses: Record<string, HouseStatus>;
   inside: number;
   out: number;
+  winner?: string | null;
+  runnerUp?: string | null;
+  votingOpen?: boolean;
   source: string;
   updatedAt: string;
   fromCache?: boolean;
 };
 
-const LIVE_CACHE_KEY = "bb20-house-status-v2";
+const LIVE_CACHE_KEY = "bb20-house-status-v3";
+
+export function winnerHandle(
+  statuses?: Record<string, HouseStatus> | null
+): string | null {
+  if (!statuses) return null;
+  const hit = Object.entries(statuses).find(([, row]) =>
+    /\bwinner\b/i.test(row.exitNote || "")
+  );
+  return hit?.[0] ?? null;
+}
 
 export function loadCachedLiveStatus(): Record<string, HouseStatus> | null {
   try {
@@ -111,33 +127,82 @@ export function loadCachedLiveStatus(): Record<string, HouseStatus> | null {
   }
 }
 
-function saveCachedLiveStatus(statuses: Record<string, HouseStatus>) {
+function saveCachedLiveStatus(body: LiveHouseStatusResponse) {
   try {
     localStorage.setItem(
       LIVE_CACHE_KEY,
-      JSON.stringify({ statuses, savedAt: Date.now() })
+      JSON.stringify({
+        statuses: body.statuses,
+        winner: body.winner ?? winnerHandle(body.statuses),
+        votingOpen: body.votingOpen ?? false,
+        savedAt: Date.now(),
+      })
     );
   } catch {
     /* ignore */
   }
 }
 
+export function loadCachedVotingOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(LIVE_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as {
+      statuses?: Record<string, HouseStatus>;
+      votingOpen?: boolean;
+    };
+    if (parsed.votingOpen === true) return true;
+    if (winnerHandle(parsed.statuses)) return false;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchLiveHouseStatus(
   signal?: AbortSignal
 ): Promise<Record<string, HouseStatus> | null> {
+  const live = await fetchLiveHouse(signal);
+  return live?.statuses ?? null;
+}
+
+export async function fetchLiveHouse(
+  signal?: AbortSignal
+): Promise<LiveHouseStatusResponse | null> {
   try {
     const res = await fetch("/api/house-status", {
       signal,
       headers: { Accept: "application/json" },
     });
-    if (!res.ok) return loadCachedLiveStatus();
+    if (!res.ok) return cachedHouse();
     const body = (await res.json()) as LiveHouseStatusResponse;
     if (!body?.statuses || Object.keys(body.statuses).length < 5) {
-      return loadCachedLiveStatus();
+      return cachedHouse();
     }
-    saveCachedLiveStatus(body.statuses);
-    return body.statuses;
+    const winner = body.winner ?? winnerHandle(body.statuses);
+    const normalized = {
+      ...body,
+      winner,
+      votingOpen: body.votingOpen ?? (!winner && body.inside > 0),
+    };
+    saveCachedLiveStatus(normalized);
+    return normalized;
   } catch {
-    return loadCachedLiveStatus();
+    return cachedHouse();
   }
+}
+
+function cachedHouse(): LiveHouseStatusResponse | null {
+  const statuses = loadCachedLiveStatus();
+  if (!statuses) return null;
+  const winner = winnerHandle(statuses);
+  return {
+    statuses,
+    inside: Object.values(statuses).filter((s) => s.status === "active").length,
+    out: Object.values(statuses).filter((s) => s.status !== "active").length,
+    winner,
+    votingOpen: loadCachedVotingOpen(),
+    source: "cache",
+    updatedAt: "Cached",
+  };
 }

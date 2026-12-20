@@ -186,7 +186,56 @@ function parseRows(table) {
   return byHandle;
 }
 
-function payloadFrom(rawStatuses, fromCache) {
+function handleForWikiName(name) {
+  const key = stripWiki(name).toLowerCase();
+  if (!key) return null;
+  if (NAME_TO_HANDLE[key]) return NAME_TO_HANDLE[key];
+  const hit = Object.keys(NAME_TO_HANDLE)
+    .sort((a, b) => b.length - a.length)
+    .find((alias) => key.includes(alias));
+  return hit ? NAME_TO_HANDLE[hit] : null;
+}
+
+function infoboxField(wikitext, field) {
+  const match = wikitext.match(
+    new RegExp(`\\|\\s*${field}\\s*=\\s*([^\\n|]*)`, "i")
+  );
+  return match ? stripWiki(match[1]) : "";
+}
+
+/** Wikipedia is still blank right after the finale. Keep polling, and use the announced result until the page catches up. */
+const ANNOUNCED_FINALE = {
+  winner: "@yung_dsa",
+  runnerUp: "@qazitouqeer_official",
+};
+
+function applyFinale(rawStatuses, wikitext) {
+  const next = { ...rawStatuses };
+  const wikiWinner = handleForWikiName(infoboxField(wikitext || "", "winner"));
+  const wikiRunner = handleForWikiName(infoboxField(wikitext || "", "runner_up"));
+  const tableWinner = Object.entries(next).find(([, row]) =>
+    /\bwinner\b/i.test(row.exitNote || "")
+  )?.[0];
+  const winner = wikiWinner || tableWinner || ANNOUNCED_FINALE.winner;
+  const runnerUp = wikiRunner || ANNOUNCED_FINALE.runnerUp;
+  if (winner && next[winner]) {
+    next[winner] = {
+      status: "eliminated",
+      exitNote: "Winner",
+      exitDay: next[winner].exitDay ?? 105,
+    };
+  }
+  if (runnerUp && runnerUp !== winner && next[runnerUp]) {
+    next[runnerUp] = {
+      status: "eliminated",
+      exitNote: "1st Runner-up",
+      exitDay: next[runnerUp].exitDay ?? 105,
+    };
+  }
+  return { raw: next, winner: winner || null, runnerUp: runnerUp || null };
+}
+
+function payloadFrom(rawStatuses, fromCache, finale) {
   const statuses = {};
   for (const [handle, row] of Object.entries(rawStatuses)) {
     statuses[handle] = forBroadcast(row);
@@ -195,10 +244,14 @@ function payloadFrom(rawStatuses, fromCache) {
   const inside = Object.values(statuses).filter(
     (s) => s.status === "active"
   ).length;
+  const winner = finale?.winner ?? null;
   return {
     statuses,
     inside,
     out: count - inside,
+    winner,
+    runnerUp: finale?.runnerUp ?? null,
+    votingOpen: !winner && inside > 0,
     source: "wikipedia",
     updatedAt: new Date().toISOString(),
     fromCache,
@@ -208,7 +261,7 @@ function payloadFrom(rawStatuses, fromCache) {
 export async function getHouseStatusLive() {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) {
     // Re-apply the 10 PM gate on every read so a warm cache still flips on time.
-    return payloadFrom(cache.raw, true);
+    return payloadFrom(cache.raw, true, cache.finale);
   }
 
   const res = await fetch(WIKI_API, {
@@ -229,6 +282,7 @@ export async function getHouseStatusLive() {
   const count = Object.keys(raw).length;
   if (count < 8) throw new Error(`Only parsed ${count} statuses`);
 
-  cache = { at: Date.now(), raw };
-  return payloadFrom(raw, false);
+  const finale = applyFinale(raw, wikitext);
+  cache = { at: Date.now(), raw: finale.raw, finale };
+  return payloadFrom(finale.raw, false, finale);
 }

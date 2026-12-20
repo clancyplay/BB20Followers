@@ -1,6 +1,7 @@
 import { CONTESTANTS, type Contestant } from "./data";
 import {
   applyHouseStatus,
+  fetchLiveHouse,
   fetchLiveHouseStatus,
   type HouseStatus,
 } from "./houseStatus";
@@ -128,6 +129,8 @@ export type RefreshResult = {
   updatedAt: string;
   fromCache?: boolean;
   source?: string;
+  votingOpen: boolean;
+  winner: string | null;
 };
 
 function formatUpdatedAt(raw: string | undefined): string {
@@ -187,7 +190,13 @@ export async function refreshFromKoyro(
   const cacheHdr = (res.headers.get("x-koyro-cache") || "").toUpperCase();
   const fromCache =
     cacheHdr === "HIT" || cacheHdr === "STALE" || cacheHdr === "SEED";
-  return { contestants, updatedAt, fromCache };
+  return {
+    contestants,
+    updatedAt,
+    fromCache,
+    votingOpen: false,
+    winner: null,
+  };
 }
 
 /** Fallback when koyro.in DNS is dead — server seed snapshot. */
@@ -196,7 +205,7 @@ export async function refreshFromSnapshot(
 ): Promise<RefreshResult> {
   const [boardRes, liveStatus] = await Promise.all([
     fetch("/api/board", { signal, headers: { Accept: "application/json" } }),
-    fetchLiveHouseStatus(signal),
+    fetchLiveHouse(signal),
   ]);
   if (!boardRes.ok) throw new Error(`Board snapshot HTTP ${boardRes.status}`);
   const body = (await boardRes.json()) as {
@@ -240,7 +249,7 @@ export async function refreshFromSnapshot(
       note: row.note ?? base?.note,
       exitNote: base?.exitNote,
     };
-    return applyHouseStatus(next, liveStatus);
+    return applyHouseStatus(next, liveStatus?.statuses);
   });
 
   return {
@@ -248,6 +257,8 @@ export async function refreshFromSnapshot(
     updatedAt: body.updatedAt || "Snapshot",
     fromCache: body.source !== "realitytally",
     source: body.source,
+    votingOpen: liveStatus?.votingOpen ?? false,
+    winner: liveStatus?.winner ?? null,
   };
 }
 

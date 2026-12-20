@@ -22,7 +22,12 @@ import {
   type Contestant,
 } from "./data";
 import { loadBoardCache, saveBoardCache } from "./boardCache";
-import { applyHouseStatus, loadCachedLiveStatus } from "./houseStatus";
+import {
+  applyHouseStatus,
+  loadCachedLiveStatus,
+  loadCachedVotingOpen,
+  winnerHandle,
+} from "./houseStatus";
 import { refreshBoard } from "./koyro";
 import { scoreHouse } from "./bbb";
 import { BbbStrip } from "./BbbPage";
@@ -108,6 +113,36 @@ function CategoryPerson({
   );
 }
 
+function WinnerBanner({
+  winner,
+  runnerUp,
+}: {
+  winner: Row | null;
+  runnerUp: Row | null;
+}) {
+  if (!winner) return null;
+  return (
+    <section className="winner-banner" aria-label="Bigg Boss 20 winner">
+      <img
+        className="winner-face"
+        src={avatarUrl(winner.avatarId)}
+        alt=""
+      />
+      <div className="winner-copy">
+        <p className="winner-kicker">Bigg Boss 20 winner</p>
+        <h2>{winner.name}</h2>
+        <p>
+          Trophy and ₹50 lakh
+          {runnerUp ? ` · Runner-up ${runnerUp.name}` : ""}
+        </p>
+        <p className="winner-reach">
+          {fmtTotal(winner.followers)} followers · week {fmt(winner.week)}
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function metricValue(row: Row, key: Exclude<SortKey, "name">): number {
   return row[key];
 }
@@ -149,6 +184,10 @@ export default function App() {
     boot.fromCache ? "Loaded last sync · refreshing…" : null
   );
   const [bootError, setBootError] = useState<string | null>(null);
+  const [votingOpen, setVotingOpen] = useState(() => loadCachedVotingOpen());
+  const [winner, setWinner] = useState<string | null>(() =>
+    winnerHandle(loadCachedLiveStatus())
+  );
 
   const rows = useMemo(
     () => (contestants ? buildRows(contestants) : []),
@@ -227,7 +266,19 @@ export default function App() {
   const podiumFirst = raceBoard[0] ?? null;
   const podiumRest = raceBoard.slice(1, 3);
 
-  const risingNow = [...activeRows].sort((a, b) => b.today - a.today);
+  const crowned =
+    winner ||
+    rows.find((r) => /\bwinner\b/i.test(r.exitNote || ""))?.handle ||
+    null;
+  const votingLive = votingOpen && !crowned;
+  const risingNow = (
+    crowned
+      ? rows.filter(
+          (r) =>
+            r.handle === crowned || /1st runner-up/i.test(r.exitNote || "")
+        )
+      : [...activeRows]
+  ).sort((a, b) => b.today - a.today);
   const underFire = [...activeRows].sort((a, b) => a.week - b.week).slice(0, 3);
 
   const chartData = filtered.slice(0, 10).map((r) => ({
@@ -260,6 +311,8 @@ export default function App() {
     try {
       const result = await refreshBoard();
       setContestants(result.contestants);
+      setVotingOpen(result.votingOpen);
+      setWinner(result.winner);
       hasBoardRef.current = true;
       setUpdatedAt(result.updatedAt);
       setBootError(null);
@@ -320,7 +373,7 @@ export default function App() {
         <div className="scanlines" />
       </div>
 
-      <BroadcastBar />
+      <BroadcastBar votingOpen={votingLive} />
 
       <Link className="game-ghar-strip" to="/games/house-chaos">
         <span className="gg-live">
@@ -348,7 +401,9 @@ export default function App() {
           </h1>
           <p className="sub">
             {contestants
-              ? `${activeRows.length} inside · ${eliminatedRows.length} out · live IG scoreboard`
+              ? crowned
+                ? `Winner · ${rows.find((r) => r.handle === crowned)?.name ?? "announced"} · season complete`
+                : `${activeRows.length} inside · ${eliminatedRows.length} out · live IG scoreboard`
               : "Loading live Instagram scoreboard…"}
           </p>
           <div className="hero-actions">
@@ -413,7 +468,16 @@ export default function App() {
 
       {contestants ? (
       <>
-      <BbbStrip rows={bbbRows} />
+      {crowned ? (
+        <WinnerBanner
+          winner={rows.find((r) => r.handle === crowned) ?? null}
+          runnerUp={
+            rows.find((r) => /1st runner-up/i.test(r.exitNote || "")) ?? null
+          }
+        />
+      ) : (
+        <BbbStrip rows={bbbRows} />
+      )}
       <section className="live-rise" aria-label="Live followers rising">
         <div className="live-rise-head">
           <div>
@@ -422,7 +486,9 @@ export default function App() {
             </p>
             <h2>Followers rising</h2>
           </div>
-          <span className="muted">Still inside · today and this week</span>
+          <span className="muted">
+            {crowned ? "Winner and runner-up · today and this week" : "Still inside · today and this week"}
+          </span>
         </div>
         <div className="live-rise-grid">
           {risingNow.map((r) => (
@@ -600,6 +666,7 @@ export default function App() {
         </section>
       ) : null}
 
+      {underFire.length > 0 ? (
       <section className="category-grid" aria-label="Story categories">
         <article className="category-card hate">
           <header>
@@ -619,6 +686,7 @@ export default function App() {
           </div>
         </article>
       </section>
+      ) : null}
 
       <section className="chart-panel">
         <div className="panel-head">
@@ -733,7 +801,7 @@ export default function App() {
                   Since entry{arrow("sinceEntry")}
                 </th>
                 <th className="num">Entry ~</th>
-                <th className="vote-col">Vote</th>
+                {votingLive ? <th className="vote-col">Vote</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -759,7 +827,9 @@ export default function App() {
                         <div className="name-meta">
                           <span className="name">
                             {r.name}
-                            {r.status === "eliminated" ? (
+                            {/\bwinner\b/i.test(r.exitNote || "") ? (
+                              <span className="win-chip">WINNER</span>
+                            ) : r.status === "eliminated" ? (
                               <span className="out-chip">OUT</span>
                             ) : null}
                           </span>
@@ -795,21 +865,23 @@ export default function App() {
                       {fmt(r.sinceEntry)}
                     </td>
                     <td className="num muted">{fmtTotal(r.entry)}</td>
-                    <td className="vote-col">
-                      {r.status === "active" ? (
-                        <a
-                          className="vote-btn"
-                          href={HOTSTAR.vote}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={`Vote for ${r.name} on JioHotstar`}
-                        >
-                          Vote
-                        </a>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
+                    {votingLive ? (
+                      <td className="vote-col">
+                        {r.status === "active" ? (
+                          <a
+                            className="vote-btn"
+                            href={HOTSTAR.vote}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={`Vote for ${r.name} on JioHotstar`}
+                          >
+                            Vote
+                          </a>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    ) : null}
                   </tr>
                 );
               })}

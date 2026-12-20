@@ -8,7 +8,7 @@ import {
 } from "./content";
 import { HOTSTAR } from "./links";
 
-export default function BroadcastBar() {
+export default function BroadcastBar({ votingOpen = false }: { votingOpen?: boolean }) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -74,16 +74,18 @@ export default function BroadcastBar() {
           >
             ▤
           </a>
-          <a
-            className="icon-btn ghost"
-            href={HOTSTAR.vote}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Official vote on Hotstar"
-            aria-label="Official vote on Hotstar"
-          >
-            ✓
-          </a>
+          {votingOpen ? (
+            <a
+              className="icon-btn ghost"
+              href={HOTSTAR.vote}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Official vote on Hotstar"
+              aria-label="Official vote on Hotstar"
+            >
+              ✓
+            </a>
+          ) : null}
           <Link
             className="icon-btn games"
             to="/games"
@@ -98,7 +100,9 @@ export default function BroadcastBar() {
       <div className="news-rail" aria-label="Bigg Boss news">
         <span className="news-label">News</span>
         <div className="news-track">
-          {[...NEWS_FEED, ...NEWS_FEED].map((n, i) => (
+          {[...NEWS_FEED, ...NEWS_FEED]
+            .filter((n) => votingOpen || n.tag !== "Vote")
+            .map((n, i) => (
             <a
               key={`${n.id}-${i}`}
               className="news-chip"
