@@ -8,14 +8,14 @@ export type HouseStatus = {
 };
 
 export const HOUSE_STATUS: Record<string, HouseStatus> = {
-  "@arishfakhan138": { status: "active" },
-  "@officialkanikamann": { status: "active" },
-  "@aamrapali1101": { status: "active" },
-  "@scoutop": { status: "active" },
   "@yung_dsa": { status: "active" },
-  "@fun.with.gullu.g": { status: "active" },
   "@qazitouqeer_official": { status: "active" },
 
+  "@scoutop": { status: "eliminated", exitNote: "Week 15 · 2nd Runner-up" },
+  "@fun.with.gullu.g": { status: "eliminated", exitNote: "Week 15 · 3rd Runner-up" },
+  "@arishfakhan138": { status: "eliminated", exitNote: "Week 15 · 4th Runner-up" },
+  "@aamrapali1101": { status: "eliminated", exitNote: "Week 15 · Evicted" },
+  "@officialkanikamann": { status: "eliminated", exitNote: "Week 14 · Evicted" },
   "@mahhivij": { status: "eliminated", exitNote: "Week 13 · Evicted" },
   "@uditisinghh": { status: "eliminated", exitNote: "Week 13 · Evicted" },
   "@lovegillkalakaar": { status: "eliminated", exitNote: "Week 12 · Evicted" },

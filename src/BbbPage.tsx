@@ -73,16 +73,26 @@ export default function BbbPage() {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    refreshBoard(ctrl.signal)
-      .then((result) => {
-        setRows(scoreHouse(result.contestants as Contestant[]));
-        setUpdatedAt(result.updatedAt);
-      })
-      .catch((err: unknown) => {
-        if (ctrl.signal.aborted) return;
-        setError(err instanceof Error ? err.message : "Could not load BBB Score");
-      });
-    return () => ctrl.abort();
+    const load = () => {
+      refreshBoard(ctrl.signal)
+        .then((result) => {
+          setRows(scoreHouse(result.contestants as Contestant[]));
+          setUpdatedAt(result.updatedAt);
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (ctrl.signal.aborted) return;
+          setError(err instanceof Error ? err.message : "Could not load BBB Score");
+        });
+    };
+    load();
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 5 * 60 * 1000);
+    return () => {
+      ctrl.abort();
+      window.clearInterval(id);
+    };
   }, []);
 
   const top = rows[0];

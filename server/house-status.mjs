@@ -29,7 +29,7 @@ const NAME_TO_HANDLE = {
 };
 
 let cache = null;
-const CACHE_TTL_MS = 10 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 1000;
 
 function stripWiki(s) {
   let t = String(s || "");
@@ -105,11 +105,24 @@ function parseStatusCell(raw, dayExited) {
       exitNote: weekBit ? `${weekBit} · Evicted` : "Evicted",
     };
   }
-  // Nominated / House Captain / Finalist / Safe / Winner / Runner-up → still tracked as "inside" for board
+  // Finale placements have left the vote. Empty status can still mean the
+  // last two are inside even after Wikipedia fills in the exit day.
+  if (/runner/.test(text)) {
+    const place = stripWiki(raw).replace(/\s+/g, " ").trim() || "Runner-up";
+    return {
+      status: "eliminated",
+      exitNote: weekBit ? `${weekBit} · ${place}` : place,
+    };
+  }
+  if (/\bwinner\b/.test(text)) {
+    return {
+      status: "eliminated",
+      exitNote: weekBit ? `${weekBit} · Winner` : "Winner",
+    };
+  }
+  // Nominated / House Captain / Finalist / Safe → still inside, vote stays on
   if (
-    /nominat|captain|finalist|safe|winner|runner|in the house|present/.test(
-      text
-    ) ||
+    /nominat|captain|finalist|safe|in the house|present/.test(text) ||
     !text
   ) {
     return { status: "active" };
