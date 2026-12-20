@@ -227,14 +227,8 @@ export default function App() {
   const podiumFirst = raceBoard[0] ?? null;
   const podiumRest = raceBoard.slice(1, 3);
 
-  const hotStreak = [...activeRows].sort((a, b) => b.pct7 - a.pct7).slice(0, 3);
+  const risingNow = [...activeRows].sort((a, b) => b.today - a.today);
   const underFire = [...activeRows].sort((a, b) => a.week - b.week).slice(0, 3);
-  const darkHorses = [...activeRows]
-    .sort((a, b) => b.growthPct - a.growthPct)
-    .slice(0, 3);
-  const megaReach = [...activeRows]
-    .sort((a, b) => b.followers - a.followers)
-    .slice(0, 3);
 
   const chartData = filtered.slice(0, 10).map((r) => ({
     name: r.name.split(" ")[0],
@@ -420,6 +414,40 @@ export default function App() {
       {contestants ? (
       <>
       <BbbStrip rows={bbbRows} />
+      <section className="live-rise" aria-label="Live followers rising">
+        <div className="live-rise-head">
+          <div>
+            <p className="live-rise-kicker">
+              <span className="live-dot" /> Live
+            </p>
+            <h2>Followers rising</h2>
+          </div>
+          <span className="muted">Still inside · today and this week</span>
+        </div>
+        <div className="live-rise-grid">
+          {risingNow.map((r) => (
+            <a
+              key={r.handle}
+              className="live-rise-card"
+              href={instagramProfileUrl(r.handle)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <img className="cat-avatar" src={avatarUrl(r.avatarId)} alt="" />
+              <div className="live-rise-copy">
+                <strong>{r.name}</strong>
+                <span className="live-rise-total">{fmtTotal(r.followers)}</span>
+                <span className={`live-rise-gain ${gainClass(r.today)}`}>
+                  {fmt(r.today)} today
+                </span>
+                <span className={`live-rise-week ${gainClass(r.week)}`}>
+                  {fmt(r.week)} this week
+                </span>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
       <section className="stats" aria-label="Season highlights">
         <div className="stat">
           <strong>{fmtTotal(totalFollowers)}</strong>
@@ -573,24 +601,6 @@ export default function App() {
       ) : null}
 
       <section className="category-grid" aria-label="Story categories">
-        <article className="category-card">
-          <header>
-            <h2>Hot streak</h2>
-            <span>Fastest % this week · inside</span>
-          </header>
-          <div className="category-list">
-            {hotStreak.map((r) => (
-              <CategoryPerson
-                key={r.handle}
-                row={r}
-                value={`${fmt(r.week)} · ${fmtPct(r.pct7)}`}
-                sub="7-day pace"
-                tone="pos"
-              />
-            ))}
-          </div>
-        </article>
-
         <article className="category-card hate">
           <header>
             <h2>Under fire</h2>
@@ -608,79 +618,6 @@ export default function App() {
             ))}
           </div>
         </article>
-
-        <article className="category-card">
-          <header>
-            <h2>Dark horses</h2>
-            <span>Biggest % jump since entry</span>
-          </header>
-          <div className="category-list">
-            {darkHorses.map((r) => (
-              <CategoryPerson
-                key={r.handle}
-                row={r}
-                value={`${fmt(r.sinceEntry)} · ${fmtPct(r.growthPct)}`}
-                sub={`${fmtTotal(r.entry)} → ${fmtTotal(r.followers)}`}
-                tone="pos"
-              />
-            ))}
-          </div>
-        </article>
-
-        <article className="category-card">
-          <header>
-            <h2>Mega reach</h2>
-            <span>Most followed · still inside</span>
-          </header>
-          <div className="category-list">
-            {megaReach.map((r) => (
-              <CategoryPerson
-                key={r.handle}
-                row={r}
-                value={fmtTotal(r.followers)}
-                sub={`Week ${fmt(r.week)}`}
-                tone="neutral"
-              />
-            ))}
-          </div>
-        </article>
-      </section>
-
-      <section className="eliminated-panel" aria-label="Evicted contestants">
-        <div className="panel-head">
-          <h2>Out of the house</h2>
-          <span className="muted">
-            {eliminatedRows.length} gone · names + exit week
-          </span>
-        </div>
-        <div className="eliminated-grid">
-          {eliminatedRows.map((r) => (
-            <a
-              key={r.handle}
-              className="eliminated-card"
-              href={instagramProfileUrl(r.handle)}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <img
-                className="cat-avatar"
-                src={avatarUrl(r.avatarId)}
-                alt=""
-                loading="lazy"
-              />
-              <div className="cat-copy">
-                <strong>
-                  {r.name}
-                  <span className="out-chip">OUT</span>
-                </strong>
-                <span className="cat-sub">{r.exitNote ?? "Evicted"}</span>
-                <span className={`cat-value ${gainClass(r.week)}`}>
-                  {fmtTotal(r.followers)} · week {fmt(r.week)}
-                </span>
-              </div>
-            </a>
-          ))}
-        </div>
       </section>
 
       <section className="chart-panel">

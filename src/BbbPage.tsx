@@ -18,11 +18,11 @@ export function BbbStrip({ rows }: { rows: BbbRow[] }) {
   if (!top) return null;
   const rest = rows.slice(1, 4);
   return (
-    <section className="bbb-strip" aria-label="BBB Score eviction watch">
+    <section className="bbb-strip" aria-label="Next upcoming eviction">
       <div className="bbb-strip-head">
         <div>
-          <p className="bbb-kicker">BiggBossBuxx</p>
-          <h2>BBB Score</h2>
+          <p className="bbb-kicker">BBB Score</p>
+          <h2>Next upcoming eviction</h2>
         </div>
         <Link className="bbb-more" to="/bbb">
           How this score works →
@@ -33,7 +33,7 @@ export function BbbStrip({ rows }: { rows: BbbRow[] }) {
         <div>
           <strong>{top.name}</strong>
           <p>
-            Closest to the door · {top.tier} · week {fmt(top.weekGain)}
+            Most likely next · {top.tier} · week {fmt(top.weekGain)}
           </p>
         </div>
         <div className="bbb-score">
@@ -109,13 +109,13 @@ export default function BbbPage() {
       </Link>
       <header className="bbb-page-head">
         <div>
-          <p className="bbb-kicker">BiggBossBuxx · house-relative</p>
-          <h1>BBB Score</h1>
+          <p className="bbb-kicker">BBB Score · house-relative</p>
+          <h1>Next upcoming eviction</h1>
         </div>
         <span className="data-stamp">Updated · {updatedAt}</span>
       </header>
       <p className="bbb-lead">
-        Who is closest to leaving, scored only against housemates still inside.
+        Next upcoming eviction, scored only against housemates still inside.
         Higher BBB means more eviction pressure from public Instagram telemetry.
         The channel does not publish vote totals, so this is the same kind of
         relative read a desk uses before Weekend Ka Vaar: pace, real people
